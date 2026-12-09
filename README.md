@@ -2,6 +2,8 @@
 
 > ⚠ **本项目已停止维护，不再建议新部署。请改用 AWS 官方的 [AI cost governance](https://aws.amazon.com/aws-cost-management/ai-cost-governance/)。**
 >
+> 需要把告警推送到飞书、钉钉、企业微信，可以配合部署 [sample-ai-budget-notifier](https://github.com/huizi-2003/sample-ai-budget-notifier)。
+>
 > 本项目为示例代码（Sample），仅供学习和参考，不建议直接用于生产环境。使用本代码所产生的任何费用或安全风险由使用者自行承担，作者不提供任何担保或技术支持。
 >
 > 原功能说明、部署方式、自动更新机制等完整文档见 [docs/README-legacy.md](docs/README-legacy.md)。
@@ -23,6 +25,7 @@
 |---|---|
 | Monitor：每 5 分钟估算全账号 Bedrock 费用 | AI Cost Dashboard，几分钟内可见，按实际单价计算 |
 | 5min / 15min / daily 三层阈值告警 | 日 / 周 / 月 AI cost budget，可在 100% 之前加多档告警阈值；配 SNS 主题可实时收到告警 |
+| Webhook 推送到飞书 / 钉钉 / 企业微信 | 官方不支持。部署 [sample-ai-budget-notifier](https://github.com/huizi-2003/sample-ai-budget-notifier)，把 AI cost budget 的 SNS 告警转发到群机器人 |
 | 超阈值后人工处理 | 账号级 AI cost budget 开启 **Block Bedrock requests**，到 100% 自动拦截 |
 | 按模型拆分费用 | Dashboard 按模型、Provider、Region、Token 类型拆分 |
 | IAM 扫描（谁**有权限**调用 Bedrock） | Dashboard 按 IAM principal 拆分（谁**实际**产生了费用） |
@@ -35,7 +38,7 @@
 
 1. **打开 AI Cost Dashboard**：Billing and Cost Management 控制台 → AI cost dashboard。在 Organizations 管理账号登录可以看到全部成员账号。数据从 2026-11-25 开始，没有更早的历史。详见 [AI cost dashboard 文档](https://docs.aws.amazon.com/cost-management/latest/userguide/ai-cost-dashboard-what-is.html)。
 2. **创建 AI cost budget**：Budgets → Create budget → Customize (advanced) → AI cost budget。要替代本项目的 daily 阈值，选 **Daily** 周期，并加几档低于 100% 的告警阈值。详见 [Creating an AI cost budget](https://docs.aws.amazon.com/cost-management/latest/userguide/create-ai-cost-budget.html)。
-3. **配置 SNS 主题**：邮件告警是每天 UTC 09:00 汇总发送一次，只有 SNS 主题会在告警触发时立即收到。主题的访问策略需要允许 AWS Budgets 发布，见 [SNS 主题配置](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-sns-policy.html)。
+3. **配置 SNS 主题**：邮件告警是每天 UTC 09:00 汇总发送一次，只有 SNS 主题会在告警触发时立即收到。主题的访问策略需要允许 AWS Budgets 发布，见 [SNS 主题配置](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-sns-policy.html)。要推送到飞书、钉钉、企业微信，直接部署 [sample-ai-budget-notifier](https://github.com/huizi-2003/sample-ai-budget-notifier)：它的栈会建好已配置访问策略的主题，把栈 Outputs 里的 `TopicArn` 填进预算的 **Amazon SNS topic ARN** 即可。
 4. **（可选）开启 Bedrock 拦截**：在预算的 Alerts and blocking 步骤开启 **Block Bedrock requests**。前提条件见下文"官方方案的限制"，详见 [Blocking Amazon Bedrock usage](https://docs.aws.amazon.com/cost-management/latest/userguide/budgets-action-block-bedrock.html)。
 5. **（可选）按人追踪**：需要先配置 IAM Identity Center、开启 user-level attribution 和 trusted identity propagation。开启前的花费不会回填。
 
@@ -43,7 +46,7 @@
 
 以下场景官方没有现成方案，迁移前请评估：
 
-- **飞书 / 钉钉 / 企业微信推送**：官方告警只发邮件和 SNS。要推到国内 IM，需要自己写一个订阅 SNS 主题的 Lambda，把消息转成对应 Webhook 格式。可参考本项目的 [`common/webhook.py`](common/webhook.py)。
+- **飞书 / 钉钉 / 企业微信推送**：官方告警只发邮件和 SNS。可以部署 [sample-ai-budget-notifier](https://github.com/huizi-2003/sample-ai-budget-notifier)，它订阅 SNS 主题，把告警转发到群机器人：AI cost budget 的阈值告警排版成中文，其他通知（Bedrock 拦截、恢复访问等）原样转发。
 - **短窗口突增告警**：本项目的 5min / 15min 告警看的是"最近一段时间新增了多少"。官方预算只按日、周、月累计到阈值时告警，可以用日预算加多档阈值近似实现。
 - **拦截的前提条件**：必须在 Organizations 管理账号创建，Organization 开启全部功能并启用 SCP；独立账号和成员账号不能设拦截。SCP 对管理账号不生效，管理账号自己的 Bedrock 调用拦不住。从达到上限到拦截生效有几分钟延迟，这段时间的用量照常计费。
 - **按人预算**：Identity Center 用户和用户组的预算还在预览，只告警、不拦截。Bedrock 部分只统计发往 Bedrock Runtime 端点的按 token 计费推理，不含 Mantle 端点、批量推理和双向流。
@@ -55,7 +58,7 @@
 
 可以继续运行，已部署的栈不受本仓库停止维护的影响：自动更新只跟随 GitHub Release，不再发布新 Release 就不会再升级。价目表不再更新，新模型的费用估算可能不准。
 
-确认官方方案满足需求后，建议删除栈以节省约 $8–9/月的 CloudWatch 费用。
+确认官方方案满足需求后，建议删除栈以节省约 $8–9/月的 CloudWatch 费用。原来依赖本项目往飞书、钉钉、企业微信推送告警的，先部署 [sample-ai-budget-notifier](https://github.com/huizi-2003/sample-ai-budget-notifier) 并接到 AI cost budget 上，确认群里能收到再删栈。
 
 **删除前备份数据（可选）**：删栈会一并删除 DynamoDB 表 `bedrock-cost-guard`，包括最近 90 天的对账记录。如需保留，先创建按需备份，备份在表删除后仍然保留：
 
