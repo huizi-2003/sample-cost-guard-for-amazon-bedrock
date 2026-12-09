@@ -66,18 +66,53 @@
 aws dynamodb create-backup --table-name bedrock-cost-guard --backup-name bedrock-cost-guard-final
 ```
 
-**删除栈**：
+**删除栈**：以下命令都假设栈名是 `bedrock-cost-guard`，不是的话改 `STACK`。
 
 ```bash
-aws cloudformation delete-stack --stack-name bedrock-cost-guard
-aws cloudformation wait stack-delete-complete --stack-name bedrock-cost-guard
+STACK=bedrock-cost-guard
+aws cloudformation delete-stack --stack-name $STACK
+aws cloudformation wait stack-delete-complete --stack-name $STACK
 ```
 
-`StackUpdateRole` 设置了 `DeletionPolicy: Retain`，删栈后不会自动删除。确认栈已删除成功后，把 `<栈名>` 替换为实际栈名并执行（必须先删内联策略，再删角色）：
+**如果删除停在 `DELETE_FAILED`，原因是 `AgentCoreRuntime`**：开过自动更新的栈由 `StackUpdateRole` 执行删除。这个角色缺少 `bedrock-agentcore:DeleteWorkloadIdentity` 权限，删不掉 AI 账单总结用的 AgentCore Runtime，报错是 `not authorized to perform: bedrock-agentcore:DeleteWorkloadIdentity`。按下面的步骤处理，用的是你自己登录的权限，不需要改 IAM：
 
 ```bash
-aws iam delete-role-policy --role-name <栈名>-stack-update-role --policy-name StackUpdatePolicy
-aws iam delete-role --role-name <栈名>-stack-update-role
+STACK=bedrock-cost-guard
+
+# 1. 记下 Runtime ID。栈删除后就查不到了
+RUNTIME_ID=$(aws cloudformation describe-stack-resource --stack-name $STACK \
+  --logical-resource-id AgentCoreRuntime \
+  --query StackResourceDetail.PhysicalResourceId --output text)
+echo "$RUNTIME_ID"
+
+# 2. 跳过 Runtime，删掉栈里的其余资源
+aws cloudformation delete-stack --stack-name $STACK --retain-resources AgentCoreRuntime
+aws cloudformation wait stack-delete-complete --stack-name $STACK
+
+# 3. 手动删除 Runtime。它的 workload identity 会随之自动删除，整个过程约 3–4 分钟
+aws bedrock-agentcore-control delete-agent-runtime --agent-runtime-id "$RUNTIME_ID"
 ```
+
+几分钟后执行下面的命令，返回 `ResourceNotFoundException` 就说明 Runtime 已经删掉：
+
+```bash
+aws bedrock-agentcore-control get-agent-runtime --agent-runtime-id "$RUNTIME_ID"
+```
+
+**删除 `StackUpdateRole`**：这个角色设置了 `DeletionPolicy: Retain`，删栈后不会自动删除。确认栈已删除成功后执行（必须先删内联策略，再删角色）：
+
+```bash
+aws iam delete-role-policy --role-name $STACK-stack-update-role --policy-name StackUpdatePolicy
+aws iam delete-role --role-name $STACK-stack-update-role
+```
+
+**（可选）删除日志组**：删栈不会删除 Lambda 和 AgentCore Runtime 的日志组。它们的保留期是 30 天，费用很低，不删也可以。要删除的话，先列出来确认都属于本栈：
+
+```bash
+aws logs describe-log-groups --log-group-name-prefix /aws/lambda/$STACK- --query 'logGroups[].logGroupName' --output text
+aws logs describe-log-groups --log-group-name-prefix /aws/bedrock-agentcore/runtimes/bedrock_cost_guard_summarizer- --query 'logGroups[].logGroupName' --output text
+```
+
+再对列出的每一个执行 `aws logs delete-log-group --log-group-name <日志组名>`。
 
 如果暂时不删栈，但想先停掉费用，可以在 Web Console「配置管理」页关闭监控总开关（停止 CloudWatch 拉取），在「版本管理」页关闭自动更新。

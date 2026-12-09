@@ -541,12 +541,7 @@ aws cloudformation deploy \
 
 ## 删除
 
-不用了可以一键删除栈内资源：
-
-```bash
-aws cloudformation delete-stack --stack-name bedrock-cost-guard
-aws cloudformation wait stack-delete-complete --stack-name bedrock-cost-guard
-```
+完整的删除步骤见 [README 的"已部署本项目的用户"一节](../README.md#已部署本项目的用户)，包括删除停在 `DELETE_FAILED`（`AgentCoreRuntime` 删除失败）时的处理方法。
 
 `StackUpdateRole` 是 CloudFormation 删栈全过程使用的 service role，因此模板通过 `DeletionPolicy: Retain` 保留它，避免角色先于其他资源删除而导致栈卡在 `DELETE_FAILED`。删栈成功后，这个角色不会自动删除。
 
